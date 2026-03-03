@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Levi AI</title>
+    
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+
+    <style>
+        :root { --bg: #131314; --sidebar: #1e1f20; --input: #282a2d; --text: #e3e3e3; }
+        body { margin: 0; display: flex; height: 100vh; background: var(--bg); color: var(--text); font-family: 'Segoe UI', sans-serif; }
+        
+        /* Sidebar */
+        .sidebar { width: 260px; background: var(--sidebar); padding: 20px; border-right: 1px solid #333; display: none; flex-direction: column; }
+        @media (min-width: 768px) { .sidebar { display: flex; } }
+        .new-chat-btn { border: 1px solid #444; padding: 12px; border-radius: 8px; text-align: left; cursor: pointer; transition: 0.2s; background: transparent; color: white; width: 100%; font-size: 14px; }
+        .new-chat-btn:hover { background: #333; }
+        .history-list { flex: 1; overflow-y: auto; margin-top: 20px; display: flex; flex-direction: column; gap: 5px; }
+        .history-item { padding: 10px; border-radius: 8px; cursor: pointer; font-size: 13px; color: #bbb; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: 0.2s; }
+        .history-item:hover, .history-item.active { background: #333; color: white; }
+        
+        /* Main Chat */
+        .main { flex: 1; display: flex; flex-direction: column; align-items: center; }
+        #chat-window { width: 100%; max-width: 800px; flex: 1; overflow-y: auto; padding: 40px 20px; display: flex; flex-direction: column; }
+        
+        .msg { margin-bottom: 25px; line-height: 1.6; max-width: 85%; }
+        .user-msg { align-self: flex-end; background: #333; padding: 12px 18px; border-radius: 20px; }
+        .bot-msg { align-self: flex-start; color: var(--text); width: 100%; }
+        .label { font-size: 11px; font-weight: bold; color: #8e918f; margin-bottom: 5px; display: block; }
+        
+        /* Code Blocks */
+        .bot-msg pre { background: #1e1e1e; padding: 12px; border-radius: 8px; overflow-x: auto; margin-top: 10px; border: 1px solid #333; }
+        .bot-msg code { font-family: Consolas, monospace; background: #2a2a2a; padding: 2px 5px; border-radius: 4px; color: #ff7b72; }
+        .bot-msg pre code { background: transparent; padding: 0; color: #e3e3e3; }
+        
+        /* 🔥 NEW: GEMINI ANIMATION CSS 🔥 */
+        .gemini-loader { display: flex; align-items: center; gap: 10px; margin-top: 5px; }
+        .gemini-sparkle { width: 24px; height: 24px; animation: spin-pulse 2s infinite cubic-bezier(0.4, 0, 0.2, 1); }
+        .gemini-text { font-size: 14px; font-weight: 500; background: linear-gradient(90deg, #4285f4, #9b72cb, #d96570, #4285f4); background-size: 200% auto; -webkit-background-clip: text; -webkit-text-fill-color: transparent; animation: shimmer 2s infinite linear; }
+        
+        @keyframes spin-pulse {
+            0% { transform: rotate(0deg) scale(0.8); opacity: 0.8; }
+            50% { transform: rotate(180deg) scale(1.1); opacity: 1; }
+            100% { transform: rotate(360deg) scale(0.8); opacity: 0.8; }
+        }
+        @keyframes shimmer { to { background-position: 200% center; } }
+        
+        /* Suggestions */
+        .suggestions-box { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 15px; }
+        .chip { background: transparent; border: 1px solid #555; color: #bbb; padding: 8px 16px; border-radius: 20px; font-size: 13px; cursor: pointer; transition: 0.2s; }
+        .chip:hover { background: #333; color: white; border-color: #888; }
+        
+        /* Input */
+        .input-area { width: 100%; max-width: 800px; padding: 20px; }
+        .input-box { background: var(--input); border-radius: 30px; display: flex; padding: 10px 20px; align-items: center; border: 1px solid #444; }
+        input { flex: 1; background: transparent; border: none; color: white; outline: none; font-size: 16px; padding: 10px; }
+        button.send-btn { background: white; color: black; border: none; border-radius: 50%; width: 40px; height: 40px; cursor: pointer; font-size: 20px; transition: 0.3s; }
+        button.send-btn:hover { background: #ccc; }
+    </style>
+</head>
+<body>
+    <div class="sidebar">
+        <button class="new-chat-btn" onclick="startNewChat()">+ New Chat</button>
+        <div class="history-list" id="history-list"></div>
+    </div>
+    
+    <div class="main">
+        <div id="chat-window"></div>
+        <div class="input-area">
+            <div class="input-box">
+                <input type="text" id="userInput" placeholder="Message Levi AI..." autocomplete="off">
+                <button class="send-btn" onclick="send()">></button>
+            </div>
+        </div>
+    </div>
+    
+    <script>
+        // --- MEMORY SYSTEM ---
+        let chatHistory = JSON.parse(localStorage.getItem('leviChats')) || [];
+        let currentChatId = null;
+
+        window.onload = () => {
+            if (chatHistory.length === 0) startNewChat();
+            else { renderSidebar(); loadChat(chatHistory[0].id); }
+        };
+
+        function startNewChat() {
+            currentChatId = Date.now().toString();
+            chatHistory.unshift({ id: currentChatId, title: "New Chat", messages: [] });
+            saveData();
+            renderSidebar();
+            document.getElementById('chat-window').innerHTML = `<div class="msg bot-msg"><span class="label">Levi AI</span>Hey Anudeep! Starting a fresh conversation. What's on your mind?</div>`;
+        }
+
+        function saveData() { localStorage.setItem('leviChats', JSON.stringify(chatHistory)); }
+
+        function renderSidebar() {
+            const list = document.getElementById('history-list');
+            list.innerHTML = '';
+            chatHistory.forEach(chat => {
+                const isActive = chat.id === currentChatId ? 'active' : '';
+                list.innerHTML += `<div class="history-item ${isActive}" onclick="loadChat('${chat.id}')">${chat.title}</div>`;
+            });
+        }
+
+        function loadChat(id) {
+            currentChatId = id;
+            renderSidebar();
+            const chatWindow = document.getElementById('chat-window');
+            chatWindow.innerHTML = '';
+            
+            const chat = chatHistory.find(c => c.id === id);
+            
+            if (chat.messages.length === 0) {
+                chatWindow.innerHTML = `<div class="msg bot-msg"><span class="label">Levi AI</span>Hey Anudeep! Starting a fresh conversation.</div>`;
+            } else {
+                chat.messages.forEach(msg => {
+                    if (msg.role === 'user') {
+                        chatWindow.innerHTML += `<div class="msg user-msg">${msg.text}</div>`;
+                    } else {
+                        const formatted = marked.parse(msg.text);
+                        let html = `<div class="msg bot-msg"><spanclass="label">Levi AI</span>${formatted}`;
+                        if (msg.suggestions && msg.suggestions.length > 0) {
+                            html += `<div class="suggestions-box">`;
+                            msg.suggestions.forEach(s => {
+                                const safe = s.replace(/'/g, "\\'").replace(/"/g, '&quot;');
+                                html += `<button class="chip" onclick="clickSuggestion('${safe}')">${s}</button>`;
+                            });
+                            html += `</div>`;
+                        }
+                        html += `</div>`;
+                        chatWindow.innerHTML += html;
+                    }
+                });
+            }
+            chatWindow.scrollTop = chatWindow.scrollHeight;
+        }
+
+        // --- CHAT LOGIC ---
+        function clickSuggestion(text) {
+            document.getElementById('userInput').value = text;
+            send();
+        }
+
+        async function send() {
+            const input = document.getElementById('userInput');
+            const chatWindow = document.getElementById('chat-window');
+            const msgText = input.value.trim();
+            if(!msgText) return;
+
+            input.value = "";
+            
+            let currentChat = chatHistory.find(c => c.id === currentChatId);
+            if (currentChat.messages.length === 0) {
+                currentChat.title = msgText.substring(0, 25) + (msgText.length > 25 ? "..." : "");
+            }
+            currentChat.messages.push({ role: 'user', text: msgText });
+            saveData();
+            renderSidebar();
+
+            chatWindow.insertAdjacentHTML('beforeend', `<div class="msg user-msg">${msgText}</div>`);
+            
+            // 🔥 NEW: GEMINI LOADING HTML 🔥
+            const loadingHTML = `
+                <div id="loading" class="msg bot-msg">
+                    <span class="label">Levi AI</span>
+                    <div class="gemini-loader">
+                        <svg class="gemini-sparkle" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                            <path d="M12 0C12 6.627 17.373 12 24 12C17.373 12 12 17.373 12 24C12 17.373 6.627 12 0 12C6.627 12 12 6.627 12 0Z" fill="url(#gemini-grad)"/>
+                            <defs>
+                                <linearGradient id="gemini-grad" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse">
+                                    <stop stop-color="#4285f4"/>
+                                    <stop offset="0.5" stop-color="#9b72cb"/>
+                                    <stop offset="1" stop-color="#d96570"/>
+                                </linearGradient>
+                            </defs>
+                        </svg>
+                        <span class="gemini-text">Generating...</span>
+                    </div>
+                </div>`;
+            
+            chatWindow.insertAdjacentHTML('beforeend', loadingHTML);
+            chatWindow.scrollTop = chatWindow.scrollHeight;
+
+            try {
+                const res = await fetch('http://192.168.43.216:5000/chat', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ message: msgText })
+                });
+                
+                if (!res.ok) throw new Error("Server error");
+                
+                const data = await res.json();
+                document.getElementById('loading').remove();
+                
+                currentChat.messages.push({ role: 'bot', text: data.reply, suggestions: data.suggestions || [] });
+                saveData();
+                
+                const formattedContent = marked.parse(data.reply);
+                let finalHTML = `<div class="msg bot-msg"><span class="label">Levi AI</span>${formattedContent}`;
+                
+                if (data.suggestions && data.suggestions.length > 0) {
+                    finalHTML += `<div class="suggestions-box">`;
+                    data.suggestions.forEach(sug => {
+                        const safeSug = sug.replace(/'/g, "\\'").replace(/"/g, '&quot;');
+                        finalHTML += `<button class="chip" onclick="clickSuggestion('${safeSug}')">${sug}</button>`;
+                    });
+                    finalHTML += `</div>`;
+                }
+                finalHTML += `</div>`;
+
+                chatWindow.insertAdjacentHTML('beforeend', finalHTML);
+                chatWindow.scrollTop = chatWindow.scrollHeight;
+                
+            } catch (e) { 
+                console.error(e);
+                document.getElementById('loading').remove();
+                alert("Connection failed! Check the server."); 
+            }
+        }
+        
+        document.getElementById("userInput").addEventListener("keypress", (e) => { 
+            if(e.key === "Enter") send(); 
+        });
+    </script>
+</body>
+</html>
